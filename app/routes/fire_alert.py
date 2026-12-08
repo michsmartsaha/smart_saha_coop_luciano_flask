@@ -171,6 +171,47 @@ def send_all_alerts():
         }), 500
 
 
+@fire_alert_bp.route("/send-single-fire", methods=["POST"])
+def send_single_fire():
+    user = get_authenticated_user()
+
+    if not user:
+        return jsonify({
+            "error": "Utilisateur non authentifié"
+        }), 401
+
+    try:
+        body = request.get_json(silent=True) or {}
+        fire_id = body.get("fire_id")
+        parcel_id = body.get("parcel_id")
+        recipient = body.get("recipient")
+        alert_type = body.get("alert_type", "sms")
+        message = body.get("message")
+        distance_m = body.get("distance_m")
+        alert_id = body.get("alert_id")
+
+        result = FireAlertService.send_fire_detection_alert(
+            fire_id=fire_id,
+            parcel_id=parcel_id,
+            recipient=recipient,
+            alert_type=alert_type,
+            message=message,
+            distance_m=distance_m,
+            alert_id=alert_id
+        )
+
+        return jsonify({
+            "success": True,
+            "message": "Alerte SMS envoyée avec succès pour cette parcelle.",
+            "data": result
+        }), 200
+
+    except Exception as e:
+        return jsonify({
+            "error": str(e)
+        }), 400
+
+
 @fire_alert_bp.route("/test-sms", methods=["POST"])
 def test_sms():
     user = get_authenticated_user()
@@ -185,7 +226,7 @@ def test_sms():
         if not phone:
             return jsonify({"error": "Numéro de téléphone requis (ex: 0341234567)"}), 400
 
-        msg = body.get("message") or "Test SmartSahaBio via passerelle SMS mapi.mg : connexion opérationnelle !"
+        msg = body.get("message") or "Test SmartSahaBio : alerte incendie opérationnelle via Befiana Cloud (SMSko) !"
         res = SmsService.send_sms(recipient=phone, message=msg)
 
         return jsonify({
@@ -194,3 +235,22 @@ def test_sms():
         }), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+
+@fire_alert_bp.route("/sms-info", methods=["GET"])
+def sms_info():
+    """Retourne les informations du service SMS actif (Befiana SMSko)."""
+    user = get_authenticated_user()
+    if not user:
+        return jsonify({"error": "Utilisateur non authentifié"}), 401
+
+    from app.services.sms_service import SmsService
+    cfg = SmsService.get_api_config()
+
+    return jsonify({
+        "provider": cfg.get("provider", "befiana"),
+        "provider_name": "Befiana Cloud (SMSko)" if cfg.get("provider") == "befiana" else "mapi.mg",
+        "workspace_url": "https://www.befiana.cloud/workspace/74c1da22-a204-457a-975c-e7be630d2981/apps/smsko/home",
+        "is_simulation": cfg.get("is_simulation", False),
+        "configured": bool(cfg.get("befiana_key") if cfg.get("provider") == "befiana" else cfg.get("mapi_user")),
+    }), 200

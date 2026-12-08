@@ -114,11 +114,30 @@ class FireService:
             except Exception as pe:
                 print("⚠️ Erreur enrichissement parcelles/agriculteurs :", pe)
 
+        # Enrichissement avec le statut de l'alerte incendie (fire_alerts)
+        fire_ids = list({row.get("fire_id") for row in records if row.get("fire_id")})
+        alert_map = {}
+        if fire_ids:
+            try:
+                a_res = (
+                    current_app.supabase
+                    .table("fire_alerts")
+                    .select("uuid, fire_id, parcel_id, status, alert_type, sent_at, created_at")
+                    .in_("fire_id", fire_ids)
+                    .execute()
+                )
+                for a in (a_res.data or []):
+                    key = f"{a.get('fire_id')}_{a.get('parcel_id')}"
+                    alert_map[key] = a
+            except Exception as ae:
+                print("⚠️ Erreur enrichissement alertes :", ae)
+
         fires_by_id = {}
         for row in records:
             f_id = row.get("fire_id")
             p_data = parcel_info_map.get(row.get("parcel_id")) or {}
             farmer_data = p_data.get("farmers") or {}
+            alert_info = alert_map.get(f"{f_id}_{row.get('parcel_id')}")
 
             p_item = {
                 "parcel_id": row.get("parcel_id"),
@@ -128,6 +147,9 @@ class FireService:
                 "farmer_phone": farmer_data.get("phone"),
                 "cooperative_id": row.get("cooperative_id"),
                 "distance_m": float(row.get("distance_m", 0)),
+                "alert_id": alert_info.get("uuid") if alert_info else None,
+                "alert_status": alert_info.get("status") if alert_info else None,
+                "alert_sent_at": alert_info.get("sent_at") if alert_info else None,
             }
 
             if f_id not in fires_by_id:
@@ -150,6 +172,9 @@ class FireService:
                     "confidence": row.get("fire_confidence") or "nominal",
                     "frp": row.get("fire_frp"),
                     "fire_frp": row.get("fire_frp"),
+                    "alert_id": p_item["alert_id"],
+                    "alert_status": p_item["alert_status"],
+                    "alert_sent_at": p_item["alert_sent_at"],
                     "affected_parcels": [p_item],
                 }
             else:
@@ -162,6 +187,9 @@ class FireService:
                     fires_by_id[f_id]["farmer_phone"] = p_item["farmer_phone"]
                     fires_by_id[f_id]["cooperative_id"] = row.get("cooperative_id")
                     fires_by_id[f_id]["distance_m"] = float(row.get("distance_m", 0))
+                    fires_by_id[f_id]["alert_id"] = p_item["alert_id"]
+                    fires_by_id[f_id]["alert_status"] = p_item["alert_status"]
+                    fires_by_id[f_id]["alert_sent_at"] = p_item["alert_sent_at"]
 
         return list(fires_by_id.values())
 

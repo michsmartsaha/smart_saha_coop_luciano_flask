@@ -204,7 +204,10 @@ class ParcelImportService:
         cooperative_id,
         farmer_id,
         owner_id,
-        default_name=None
+        default_name=None,
+        default_main_crop=None,
+        default_second_crop=None,
+        default_third_crop=None
     ):
         """
         Lit le fichier géographique,
@@ -220,9 +223,15 @@ class ParcelImportService:
             gdf
         )
 
-        # Vérification d'unicité des noms de parcelles
-        for geom_item in geometries:
-            item_name = geom_item.get("name") or default_name
+        clean_default_name = default_name.strip() if default_name and str(default_name).strip() else None
+
+        # Vérification d'unicité des noms de parcelles (le nom saisi par l'utilisateur est prioritaire)
+        for idx, geom_item in enumerate(geometries):
+            if clean_default_name:
+                item_name = clean_default_name if len(geometries) == 1 else f"{clean_default_name} ({idx + 1})"
+            else:
+                item_name = geom_item.get("name") or None
+
             if item_name and str(item_name).strip():
                 clean_name = str(item_name).strip()
                 existing = self.repository.find_by_name(cooperative_id, clean_name)
@@ -236,7 +245,10 @@ class ParcelImportService:
             farmer_id,
             geometries,
             owner_id,
-            default_name=default_name
+            default_name=default_name,
+            default_main_crop=default_main_crop,
+            default_second_crop=default_second_crop,
+            default_third_crop=default_third_crop
         )
 
         return parcels

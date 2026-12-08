@@ -1,3 +1,4 @@
+from flask import current_app
 from app.repositories.fire_alert_repository import FireAlertRepository
 from app.services.sms_service import SmsService
 
@@ -23,7 +24,7 @@ class FireAlertService:
     @staticmethod
     def send_single_alert(alert_id: str, recipient: str = None, alert_type: str = "sms", message: str = None):
         """
-        Envoie une alerte incendie spécifique à un agriculteur, par SMS via sms.mg ou autre canal.
+        Envoie une alerte incendie spécifique à un agriculteur, par SMS via SMSko (Befiana Cloud) ou autre canal.
         """
         alert = FireAlertRepository.get_alert_by_id(alert_id)
         if not alert:
@@ -49,10 +50,12 @@ class FireAlertService:
                     f"Veuillez renseigner le téléphone dans sa fiche ou le saisir manuellement."
                 )
 
+            fire_data = alert.get("fire_detections") or {}
             sms_content = message or SmsService.format_fire_alert_sms(
                 farmer_name=farmer_name,
                 parcel_name=parcel_name,
                 distance_m=distance_m,
+                detected_at=fire_data.get("detected_at"),
             )
 
             sms_res = SmsService.send_sms(target_phone, sms_content)
@@ -73,14 +76,15 @@ class FireAlertService:
                     "message": "SMS d'alerte incendie envoyé avec succès."
                 }
             else:
-                err_msg = sms_res.get("error") or "Échec de l'envoi du SMS via mapi.mg"
+                provider_name = sms_res.get("provider") or "SMSko (Befiana Cloud)"
+                err_msg = sms_res.get("error") or f"Échec de l'envoi du SMS via {provider_name}"
                 FireAlertRepository.mark_as_sent(
                     alert_id=alert_id,
                     recipient=target_phone,
                     alert_type="sms",
                     error_message=err_msg
                 )
-                raise RuntimeError(f"Erreur passerelle SMS mapi.mg : {err_msg}")
+                raise RuntimeError(f"Erreur passerelle SMS {provider_name} : {err_msg}")
 
         # Pour les canaux traditionnels (notification push / système)
         result = FireAlertRepository.mark_as_sent(
@@ -95,9 +99,107 @@ class FireAlertService:
         }
 
     @staticmethod
+    def send_fire_detection_alert(
+        fire_id: str = None,
+        parcel_id: str = None,
+        recipient: str = None,
+        alert_type: str = "sms",
+        message: str = None,
+        distance_m: float = None,
+        alert_id: str = None
+    ):
+        """
+        Envoie une alerte incendie pour une détection et une parcelle précises (1 seul SMS).
+        Si l'alerte existe déjà dans fire_alerts, utilise cette alerte.
+        Sinon, l'enregistre d'abord dans fire_alerts puis l'envoie.
+        """
+        supabase = current_app.supabase
+
+        target_alert_id = alert_id
+
+        # Si alert_id non fourni, recherche dans fire_alerts pour ce (fire_id, parcel_id)
+        if not target_alert_id and fire_id and parcel_id:
+            try:
+                res = (
+                    supabase
+                    .table("fire_alerts")
+                    .select("uuid, status")
+                    .eq("fire_id", fire_id)
+                    .eq("parcel_id", parcel_id)
+                    .execute()
+                )
+                if res.data and len(res.data) > 0:
+                    target_alert_id = res.data[0]["uuid"]
+            except Exception as e:
+                print("⚠️ Erreur recherche fire_alert :", e)
+
+        # Si l'alerte n'existe toujours pas dans la base, on la crée
+        if not target_alert_id:
+            if not fire_id or not parcel_id:
+                raise ValueError("fire_id et parcel_id requis pour créer et envoyer une alerte.")
+
+            try:
+                insert_payload = {
+                    "fire_id": fire_id,
+                    "parcel_id": parcel_id,
+                    "distance_m": round(float(distance_m or 0), 2),
+                    "radius_m": 10000,
+                    "alert_type": alert_type or "sms",
+                    "recipient": recipient,
+                    "status": "pending"
+                }
+                insert_res = (
+                    supabase
+                    .table("fire_alerts")
+                    .insert(insert_payload)
+                    .execute()
+                )
+                if insert_res.data and len(insert_res.data) > 0:
+                    target_alert_id = insert_res.data[0]["uuid"]
+                else:
+                    res = (
+                        supabase
+                        .table("fire_alerts")
+                        .select("uuid")
+                        .eq("fire_id", fire_id)
+                        .eq("parcel_id", parcel_id)
+                        .execute()
+                    )
+                    if res.data and len(res.data) > 0:
+                        target_alert_id = res.data[0]["uuid"]
+            except Exception as e:
+                print("⚠️ Erreur création fire_alert :", e)
+                try:
+                    res = (
+                        supabase
+                        .table("fire_alerts")
+                        .select("uuid")
+                        .eq("fire_id", fire_id)
+                        .eq("parcel_id", parcel_id)
+                        .execute()
+                    )
+                    if res.data and len(res.data) > 0:
+                        target_alert_id = res.data[0]["uuid"]
+                except Exception:
+                    pass
+
+        if not target_alert_id:
+            raise ValueError("Impossible de localiser ou créer l'alerte incendie correspondante.")
+
+        # Envoi unitaire de cette alerte
+        res = FireAlertService.send_single_alert(
+            alert_id=target_alert_id,
+            recipient=recipient,
+            alert_type=alert_type,
+            message=message
+        )
+        res["alert_id"] = target_alert_id
+        return res
+
+    @staticmethod
     def send_all_pending(recipient: str = None, alert_type: str = "sms", message: str = None):
         """
-        Envoie TOUTES les alertes incendie en attente aux agriculteurs concernés par SMS via mapi.mg.
+        Envoie TOUTES les alertes incendie en attente aux agriculteurs concernés par SMS via Befiana Cloud (SMSko).
         """
         channel = alert_type or "sms"
 
@@ -136,10 +238,12 @@ class FireAlertService:
                     })
                     continue
 
+                fire_data = alert.get("fire_detections") or {}
                 sms_content = message or SmsService.format_fire_alert_sms(
                     farmer_name=farmer_name,
                     parcel_name=parcel_name,
                     distance_m=distance_m,
+                    detected_at=fire_data.get("detected_at"),
                 )
 
                 sms_res = SmsService.send_sms(target_phone, sms_content)

@@ -26,7 +26,7 @@ DEFAULT_SETTINGS = {
     "fire_alert_radius_km": 5,
     "audit_validity_months": 12,
     "nasa_firm_source": "VIIRS_NOAA21_NRT",
-    "auto_notify_fire": True,
+    "auto_notify_fire": False,
     "require_parcel_gps": True,
     "allow_offline_mobile": True,
     "maintenance_mode": False

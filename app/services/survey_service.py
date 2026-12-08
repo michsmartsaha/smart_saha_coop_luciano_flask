@@ -195,7 +195,7 @@ class SurveyService:
             "Version formulaire",
             "Agriculteur",
             "CIN Agriculteur",
-            "Parcelle ID",
+            "Parcelle",
             "Latitude",
             "Longitude",
         ]
@@ -209,7 +209,10 @@ class SurveyService:
         # Lignes
         for resp in responses:
             farmer = resp.get("farmer") or {}
+            parcel = resp.get("parcel") or {}
             answers = resp.get("answers") or {}
+
+            parcel_name = parcel.get("name") or (resp.get("parcel_id") and "Parcelle enregistrée") or ""
 
             row = [
                 resp.get("uuid"),
@@ -217,7 +220,7 @@ class SurveyService:
                 resp.get("form_version", 1),
                 farmer.get("full_name", ""),
                 farmer.get("id_card", ""),
-                resp.get("parcel_id", ""),
+                parcel_name,
                 resp.get("latitude", ""),
                 resp.get("longitude", ""),
             ]

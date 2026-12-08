@@ -123,7 +123,7 @@ class ReportService:
 
         # Parcelles :
         parcel_query = supabase.table("parcels").select(
-            "uuid, cooperative_id, farmer_id, area_ha, created_at, name"
+            "uuid, cooperative_id, farmer_id, area_ha, created_at, name, main_crop, second_crop, third_crop"
         )
         if cooperative_id:
             parcel_query = parcel_query.eq("cooperative_id", cooperative_id)
@@ -133,6 +133,21 @@ class ReportService:
             elif user_id:
                 parcel_query = parcel_query.eq("owner", user_id)
         parcels = ReportService._safe_query(parcel_query)
+
+        # Fallback de résilience si les colonnes de cultures ne sont pas encore créées
+        if not parcels:
+            fallback_query = supabase.table("parcels").select(
+                "uuid, cooperative_id, farmer_id, area_ha, created_at, name"
+            )
+            if cooperative_id:
+                fallback_query = fallback_query.eq("cooperative_id", cooperative_id)
+            elif not is_admin:
+                if coop_ids:
+                    fallback_query = fallback_query.in_("cooperative_id", list(coop_ids))
+                elif user_id:
+                    fallback_query = fallback_query.eq("owner", user_id)
+            parcels = ReportService._safe_query(fallback_query)
+
         parcel_ids = {p["uuid"] for p in parcels}
 
         # Audits Bio :
@@ -164,16 +179,32 @@ class ReportService:
         # -------------------------------------------------------------
         if crop:
             crop_clean = crop.strip().lower()
+            matching_parcels = []
+            for p in parcels:
+                p_main = (p.get("main_crop") or "").lower()
+                p_sec = (p.get("second_crop") or "").lower()
+                p_third = (p.get("third_crop") or "").lower()
+                if p_main or p_sec or p_third:
+                    if crop_clean in p_main or crop_clean in p_sec or crop_clean in p_third:
+                        matching_parcels.append(p)
+                else:
+                    coop = coop_map.get(p.get("cooperative_id")) or {}
+                    c_main = (coop.get("main_crop") or "").lower()
+                    c_sec = (coop.get("second_crop") or "").lower()
+                    c_third = (coop.get("third_crop") or "").lower()
+                    if crop_clean in c_main or crop_clean in c_sec or crop_clean in c_third:
+                        matching_parcels.append(p)
+
+            parcels = matching_parcels
+            parcel_ids = {p["uuid"] for p in parcels}
             matching_coop_ids = {
                 c["uuid"] for c in cooperatives
                 if crop_clean in (c.get("main_crop") or "").lower()
                 or crop_clean in (c.get("second_crop") or "").lower()
                 or crop_clean in (c.get("third_crop") or "").lower()
-            }
+            } | {p.get("cooperative_id") for p in parcels if p.get("cooperative_id")}
             cooperatives = [c for c in cooperatives if c.get("uuid") in matching_coop_ids]
-            parcels = [p for p in parcels if p.get("cooperative_id") in matching_coop_ids]
             farmers = [f for f in farmers if f.get("cooperative_id") in matching_coop_ids]
-            parcel_ids = {p["uuid"] for p in parcels}
             audits = [a for a in audits if a.get("parcel_id") in parcel_ids]
             alerts = [a for a in alerts if a.get("parcel_id") in parcel_ids]
 
@@ -263,30 +294,46 @@ class ReportService:
         # -------------------------------------------------------------
         # 5. Répartitions et Distributions
         # -------------------------------------------------------------
-        # Par culture principale
+        # Répartition par culture calculée par parcelle (et non par coopérative)
         crops_distribution = {}
-        for c in cooperatives:
-            crop_name = c.get("main_crop") or "Non spécifié"
-            c_id = c.get("uuid")
-            c_parcels = [p for p in parcels if p.get("cooperative_id") == c_id]
-            c_area = sum(float(p.get("area_ha") or 0) for p in c_parcels)
+        for p in parcels:
+            # Récupération de la culture principale de la parcelle
+            crop_name = (p.get("main_crop") or "").strip()
+            # Si non renseignée sur la parcelle, fallback sur la coopérative de rattachement
+            if not crop_name:
+                coop = coop_map.get(p.get("cooperative_id")) or {}
+                crop_name = (coop.get("main_crop") or "").strip()
+            if not crop_name:
+                crop_name = "Non spécifié"
+            else:
+                # Normalisation de la casse (ex: "riz" -> "Riz") pour éviter les doublons
+                crop_name = crop_name.capitalize()
+
+            c_id = p.get("cooperative_id")
+            p_area = float(p.get("area_ha") or 0)
 
             if crop_name not in crops_distribution:
                 crops_distribution[crop_name] = {
                     "crop": crop_name,
-                    "cooperatives_count": 0,
+                    "cooperatives": set(),
                     "parcels_count": 0,
                     "total_area_ha": 0.0,
                 }
-            crops_distribution[crop_name]["cooperatives_count"] += 1
-            crops_distribution[crop_name]["parcels_count"] += len(c_parcels)
-            crops_distribution[crop_name]["total_area_ha"] += c_area
+            if c_id:
+                crops_distribution[crop_name]["cooperatives"].add(c_id)
+            crops_distribution[crop_name]["parcels_count"] += 1
+            crops_distribution[crop_name]["total_area_ha"] += p_area
 
-        crops_list = sorted(
-            crops_distribution.values(),
-            key=lambda x: x["total_area_ha"],
-            reverse=True
-        )
+        crops_list = []
+        for cd in crops_distribution.values():
+            crops_list.append({
+                "crop": cd["crop"],
+                "cooperatives_count": len(cd["cooperatives"]),
+                "parcels_count": cd["parcels_count"],
+                "total_area_ha": round(cd["total_area_ha"], 2),
+            })
+
+        crops_list.sort(key=lambda x: x["total_area_ha"], reverse=True)
 
         # Par coopérative
         cooperatives_summary = []

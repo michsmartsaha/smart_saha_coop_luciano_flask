@@ -149,6 +149,15 @@ def create_parcel(cooperative_id):
         parcel_name = request.form.get(
             "name"
         )
+        main_crop = request.form.get(
+            "main_crop"
+        ) or "café"
+        second_crop = request.form.get(
+            "second_crop"
+        )
+        third_crop = request.form.get(
+            "third_crop"
+        )
 
         if not farmer_id:
             return {
@@ -205,7 +214,10 @@ def create_parcel(cooperative_id):
                     cooperative_id,
                     farmer_id,
                     user.id,
-                    default_name=parcel_name
+                    default_name=parcel_name,
+                    default_main_crop=main_crop,
+                    default_second_crop=second_crop,
+                    default_third_crop=third_crop
                 )
 
             return {
@@ -309,7 +321,7 @@ def get_parcel(cooperative_id, parcel_id):
         }, 400
 
 
-@parcel_bp.put("/<cooperative_id>/parcels/<parcel_id>")
+@parcel_bp.route("/<cooperative_id>/parcels/<parcel_id>", methods=["PUT", "POST"])
 def update_parcel(
     cooperative_id,
     parcel_id
@@ -329,10 +341,73 @@ def update_parcel(
             "error": "Accès refusé : l'auditeur bio a un accès en lecture seule."
         }, 403
 
-    data = request.get_json()
+    # ---------------------------------------------------------
+    # Cas 1 : Remplacement du tracé par import d'un fichier SIG
+    # (KML, GeoPackage, Shapefile ZIP)
+    # ---------------------------------------------------------
+    if "file" in request.files and request.files["file"].filename:
+        file = request.files["file"]
+        extension = os.path.splitext(file.filename)[1].lower()
+        allowed_extensions = {".kml", ".gpkg", ".zip"}
+
+        if extension not in allowed_extensions:
+            return {
+                "success": False,
+                "error": (
+                    "Format de fichier non supporté. "
+                    "Formats acceptés : KML, GeoPackage et Shapefile ZIP."
+                )
+            }, 400
+
+        repository = ParcelRepository(current_app.supabase)
+        import_service = ParcelImportService(repository)
+
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                filename = secure_filename(file.filename)
+                file_path = os.path.join(temp_dir, filename)
+                file.save(file_path)
+
+                gdf = import_service.read_file(file_path)
+                geometries = import_service.prepare_geometries(gdf)
+
+                if not geometries:
+                    return {
+                        "success": False,
+                        "error": "Le fichier géographique ne contient aucun polygone valide."
+                    }, 400
+
+                new_geom = geometries[0]["geometry"]
+
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Erreur lors de la lecture du fichier géographique : {str(e)}"
+            }, 400
+
+        data = {}
+        if request.form.get("farmer_id"):
+            data["farmer_id"] = request.form.get("farmer_id")
+        if "name" in request.form:
+            data["name"] = request.form.get("name")
+        if request.form.get("main_crop"):
+            data["main_crop"] = request.form.get("main_crop")
+        if "second_crop" in request.form:
+            data["second_crop"] = request.form.get("second_crop") or None
+        if "third_crop" in request.form:
+            data["third_crop"] = request.form.get("third_crop") or None
+
+        data["geom"] = new_geom
+
+    # ---------------------------------------------------------
+    # Cas 2 : Modification classique (JSON ou FormData sans fichier)
+    # ---------------------------------------------------------
+    else:
+        data = request.get_json(silent=True)
+        if not data and request.form:
+            data = request.form.to_dict()
 
     if not data:
-
         return {
             "success": False,
             "error": "Données manquantes"
@@ -349,7 +424,6 @@ def update_parcel(
         )
 
         if not parcel:
-
             return {
                 "success": False,
                 "error": "Parcelle introuvable"
@@ -361,18 +435,16 @@ def update_parcel(
         }, 200
 
     except ValueError as e:
-
         return {
             "success": False,
             "error": str(e)
         }, 400
 
     except Exception as e:
-
         return {
             "success": False,
             "error": str(e)
-        }, 400
+        }, 500
 
 
 @parcel_bp.delete("/<cooperative_id>/parcels/<parcel_id>")

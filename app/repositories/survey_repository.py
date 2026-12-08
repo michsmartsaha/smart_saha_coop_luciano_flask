@@ -99,6 +99,7 @@ class SurveyRepository:
                 ),
                 parcel:parcels(
                     uuid,
+                    name,
                     area_ha
                 )
             """)
@@ -109,6 +110,29 @@ class SurveyRepository:
         data = response.data or []
         if not data:
             return []
+
+        # Récupération sécurisée des parcelles pour garantir le nom de la parcelle
+        parcel_ids = list({r["parcel_id"] for r in data if r.get("parcel_id")})
+        if parcel_ids:
+            try:
+                parcels_res = (
+                    self.supabase
+                    .table("parcels")
+                    .select("uuid, name, area_ha")
+                    .in_("uuid", parcel_ids)
+                    .execute()
+                )
+                parcels_map = {p["uuid"]: p for p in (parcels_res.data or [])}
+                for r in data:
+                    pid = r.get("parcel_id")
+                    if pid and pid in parcels_map:
+                        p_info = parcels_map[pid]
+                        if not r.get("parcel"):
+                            r["parcel"] = p_info
+                        elif not r["parcel"].get("name"):
+                            r["parcel"]["name"] = p_info.get("name")
+            except Exception as pe:
+                print("⚠️ Erreur enrichissement parcelles survey_responses :", pe)
 
         # Récupération des profils des utilisateurs ayant soumis les réponses
         user_ids = list({r["submitted_by"] for r in data if r.get("submitted_by")})
@@ -142,6 +166,7 @@ class SurveyRepository:
                 ),
                 parcel:parcels(
                     uuid,
+                    name,
                     area_ha
                 )
             """)
@@ -152,6 +177,24 @@ class SurveyRepository:
             return None
 
         res_data = response.data[0]
+
+        # Enrichissement sécurisé de la parcelle
+        pid = res_data.get("parcel_id")
+        if pid and (not res_data.get("parcel") or not res_data.get("parcel", {}).get("name")):
+            try:
+                p_res = (
+                    self.supabase
+                    .table("parcels")
+                    .select("uuid, name, area_ha")
+                    .eq("uuid", pid)
+                    .single()
+                    .execute()
+                )
+                if p_res.data:
+                    res_data["parcel"] = p_res.data
+            except Exception:
+                pass
+
         sub_id = res_data.get("submitted_by")
         if sub_id:
             try:

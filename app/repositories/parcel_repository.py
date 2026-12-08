@@ -60,18 +60,27 @@ class ParcelRepository:
         farmer_id,
         geom,
         owner_id,
-        name=None
+        name=None,
+        main_crop=None,
+        second_crop=None,
+        third_crop=None
     ):
-        try:
-            params = {
-                "p_cooperative_id": cooperative_id,
-                "p_farmer_id": farmer_id,
-                "p_geom": geom,
-                "p_owner": owner_id,
-            }
-            if name is not None:
-                params["p_name"] = name
+        clean_main = (main_crop or "").strip() or "café"
+        clean_second = (second_crop or "").strip() if second_crop else None
+        clean_third = (third_crop or "").strip() if third_crop else None
 
+        params = {
+            "p_cooperative_id": cooperative_id,
+            "p_farmer_id": farmer_id,
+            "p_geom": geom,
+            "p_owner": owner_id,
+            "p_name": name,
+            "p_main_crop": clean_main,
+            "p_second_crop": clean_second,
+            "p_third_crop": clean_third,
+        }
+
+        try:
             response = (
                 self.supabase
                 .rpc("insert_parcel", params)
@@ -80,8 +89,23 @@ class ParcelRepository:
             return response.data
         except Exception as e:
             err_msg = str(e).lower()
-            # Si la fonction insert_parcel dans Postgres n'a pas encore le paramètre p_name
-            if "p_name" in err_msg or "schema cache" in err_msg or "could not find" in err_msg:
+            # Si la fonction insert_parcel dans Postgres n'a pas encore les nouveaux paramètres RPC
+            try:
+                fallback_params = {
+                    "p_cooperative_id": cooperative_id,
+                    "p_farmer_id": farmer_id,
+                    "p_geom": geom,
+                    "p_owner": owner_id,
+                }
+                if name is not None:
+                    fallback_params["p_name"] = name
+                fallback_response = (
+                    self.supabase
+                    .rpc("insert_parcel", fallback_params)
+                    .execute()
+                )
+                data = fallback_response.data
+            except Exception:
                 fallback_response = (
                     self.supabase
                     .rpc(
@@ -96,14 +120,24 @@ class ParcelRepository:
                     .execute()
                 )
                 data = fallback_response.data
-                if name and isinstance(data, dict) and "uuid" in data:
+
+            if isinstance(data, dict) and "uuid" in data:
+                patch = {}
+                if name:
+                    patch["name"] = name
+                if clean_main:
+                    patch["main_crop"] = clean_main
+                if clean_second:
+                    patch["second_crop"] = clean_second
+                if clean_third:
+                    patch["third_crop"] = clean_third
+                if patch:
                     try:
-                        self.update(data["uuid"], cooperative_id, {"name": name})
-                        data["name"] = name
-                    except Exception:
-                        pass
-                return data
-            raise e
+                        self.update(data["uuid"], cooperative_id, patch)
+                        data.update(patch)
+                    except Exception as patch_err:
+                        print("⚠️ Erreur patch crops sur insert_parcel fallback :", patch_err)
+            return data
 
     def create_many_with_geojson(
         self,
@@ -111,19 +145,34 @@ class ParcelRepository:
         farmer_id,
         geometries,
         owner_id,
-        default_name=None
+        default_name=None,
+        default_main_crop=None,
+        default_second_crop=None,
+        default_third_crop=None
     ):
 
         parcels = []
+        clean_default_name = default_name.strip() if default_name and str(default_name).strip() else None
 
-        for geometry in geometries:
-            item_name = geometry.get("name") or default_name
+        for idx, geometry in enumerate(geometries):
+            # Priorité absolue au nom saisi par l'utilisateur dans le formulaire
+            if clean_default_name:
+                item_name = clean_default_name if len(geometries) == 1 else f"{clean_default_name} ({idx + 1})"
+            else:
+                item_name = geometry.get("name") or None
+
+            item_main = geometry.get("main_crop") or default_main_crop
+            item_second = geometry.get("second_crop") or default_second_crop
+            item_third = geometry.get("third_crop") or default_third_crop
             parcel = self.create_with_geojson(
                 cooperative_id,
                 farmer_id,
                 geometry["geometry"],
                 owner_id,
-                name=item_name
+                name=item_name,
+                main_crop=item_main,
+                second_crop=item_second,
+                third_crop=item_third
             )
 
             parcels.append(parcel)

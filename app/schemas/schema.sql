@@ -194,6 +194,12 @@ create table if not exists public.parcels (
 
   name              text,
 
+  main_crop         text not null default 'café',
+
+  second_crop       text,
+
+  third_crop        text,
+
   created_at        timestamptz not null default now()
 
 );
@@ -259,7 +265,10 @@ create or replace function public.insert_parcel(
     p_farmer_id uuid,
     p_geom jsonb,
     p_owner uuid,
-    p_name text default null
+    p_name text default null,
+    p_main_crop text default 'café',
+    p_second_crop text default null,
+    p_third_crop text default null
 )
 returns public.parcels
 language plpgsql
@@ -302,13 +311,19 @@ begin
         raise exception 'Agriculteur non autorisé';
     end if;
 
+    if p_main_crop is null or trim(p_main_crop) = '' then
+        raise exception 'La culture principale est obligatoire';
+    end if;
 
     insert into public.parcels (
         cooperative_id,
         farmer_id,
         geom,
         owner,
-        name
+        name,
+        main_crop,
+        second_crop,
+        third_crop
     )
     values (
         p_cooperative_id,
@@ -318,7 +333,10 @@ begin
             4326
         ),
         p_owner,
-        p_name
+        p_name,
+        trim(p_main_crop),
+        nullif(trim(p_second_crop), ''),
+        nullif(trim(p_third_crop), '')
     )
     returning * into v_parcel;
 
@@ -399,6 +417,9 @@ begin
         'cooperative_id', p.cooperative_id,
         'farmer_id', p.farmer_id,
         'name', p.name,
+        'main_crop', p.main_crop,
+        'second_crop', p.second_crop,
+        'third_crop', p.third_crop,
         'area_ha', p.area_ha,
         'owner', p.owner,
         'created_at', p.created_at,

@@ -26,7 +26,12 @@ class AuditRepository:
                 parcel:parcels(
                     uuid,
                     name,
-                    area_ha
+                    area_ha,
+                    geom,
+                    latitude,
+                    longitude,
+                    cooperative_id,
+                    farmer_id
                 )
             """).order("created_at", desc=True)
             if owner_id:
@@ -35,11 +40,25 @@ class AuditRepository:
             response = query.execute()
             audits = response.data or []
         except Exception:
-            query = self.supabase.table(self.table).select("*").order("created_at", desc=True)
-            if owner_id:
-                query = query.eq("owner", owner_id)
-            response = query.execute()
-            audits = response.data or []
+            try:
+                query = self.supabase.table(self.table).select("""
+                    *,
+                    parcel:parcels(
+                        uuid,
+                        name,
+                        area_ha
+                    )
+                """).order("created_at", desc=True)
+                if owner_id:
+                    query = query.eq("owner", owner_id)
+                response = query.execute()
+                audits = response.data or []
+            except Exception:
+                query = self.supabase.table(self.table).select("*").order("created_at", desc=True)
+                if owner_id:
+                    query = query.eq("owner", owner_id)
+                response = query.execute()
+                audits = response.data or []
 
         for a in audits:
             p = a.get("parcel")
@@ -66,7 +85,12 @@ class AuditRepository:
                 parcel:parcels(
                     uuid,
                     name,
-                    area_ha
+                    area_ha,
+                    geom,
+                    latitude,
+                    longitude,
+                    cooperative_id,
+                    farmer_id
                 )
             """).eq("uuid", audit_id)
             if owner_id:
@@ -75,11 +99,25 @@ class AuditRepository:
             response = query.maybe_single().execute()
             data = response.data
         except Exception:
-            query = self.supabase.table(self.table).select("*").eq("uuid", audit_id)
-            if owner_id:
-                query = query.eq("owner", owner_id)
-            response = query.maybe_single().execute()
-            data = response.data
+            try:
+                query = self.supabase.table(self.table).select("""
+                    *,
+                    parcel:parcels(
+                        uuid,
+                        name,
+                        area_ha
+                    )
+                """).eq("uuid", audit_id)
+                if owner_id:
+                    query = query.eq("owner", owner_id)
+                response = query.maybe_single().execute()
+                data = response.data
+            except Exception:
+                query = self.supabase.table(self.table).select("*").eq("uuid", audit_id)
+                if owner_id:
+                    query = query.eq("owner", owner_id)
+                response = query.maybe_single().execute()
+                data = response.data
 
         if data and isinstance(data, dict):
             p = data.get("parcel")

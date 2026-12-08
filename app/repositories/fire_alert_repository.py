@@ -11,15 +11,18 @@ class FireAlertRepository:
     ):
         supabase = current_app.supabase
 
-        response = supabase.rpc(
-            "create_fire_alerts",
-            {
-                "p_radius_m": radius_m,
-                "p_period_hours": period_hours,
-            }
-        ).execute()
-
-        return response.data
+        try:
+            response = supabase.rpc(
+                "create_fire_alerts",
+                {
+                    "p_radius_m": radius_m,
+                    "p_period_hours": period_hours,
+                }
+            ).execute()
+            return response.data or 0
+        except Exception as e:
+            print("⚠️ create_fire_alerts RPC info :", e)
+            return 0
 
     @staticmethod
     def get_alerts():
@@ -176,19 +179,21 @@ class FireAlertRepository:
         }
         if recipient:
             payload["recipient"] = recipient
-        if alert_type in ("email", "notification", "sms"):
-            payload["alert_type"] = alert_type
         if error_message:
             payload["error_message"] = error_message
 
-        response = (
-            supabase
-            .table("fire_alerts")
-            .update(payload)
-            .eq("uuid", alert_id)
-            .execute()
-        )
-        return response.data
+        try:
+            response = (
+                supabase
+                .table("fire_alerts")
+                .update(payload)
+                .eq("uuid", alert_id)
+                .execute()
+            )
+            return response.data
+        except Exception as e:
+            print(f"⚠️ Erreur update fire_alerts {alert_id} :", e)
+            return None
 
     @staticmethod
     def send_all_pending(recipient=None, alert_type="sms"):
@@ -199,14 +204,16 @@ class FireAlertRepository:
         }
         if recipient:
             payload["recipient"] = recipient
-        if alert_type in ("email", "notification", "sms"):
-            payload["alert_type"] = alert_type
 
-        response = (
-            supabase
-            .table("fire_alerts")
-            .update(payload)
-            .eq("status", "pending")
-            .execute()
-        )
-        return response.data
+        try:
+            response = (
+                supabase
+                .table("fire_alerts")
+                .update(payload)
+                .eq("status", "pending")
+                .execute()
+            )
+            return response.data
+        except Exception as e:
+            print("⚠️ Erreur update all pending fire_alerts :", e)
+            return None

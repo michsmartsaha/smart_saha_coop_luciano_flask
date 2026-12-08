@@ -75,6 +75,20 @@ class ParcelService:
 
         # Préparation des données
         farmer_id = data["farmer_id"]
+
+        main_crop = data.get("main_crop")
+        if not main_crop or not str(main_crop).strip():
+            raise ValueError(
+                "La culture principale est obligatoire"
+            )
+        clean_main = str(main_crop).strip()
+
+        second_crop = data.get("second_crop")
+        clean_second = str(second_crop).strip() if second_crop and str(second_crop).strip() else None
+
+        third_crop = data.get("third_crop")
+        clean_third = str(third_crop).strip() if third_crop and str(third_crop).strip() else None
+
         name = data.get("name")
         if name and str(name).strip():
             clean_name = str(name).strip()
@@ -90,7 +104,10 @@ class ParcelService:
             farmer_id,
             geom,
             owner_id,
-            name=name
+            name=name,
+            main_crop=clean_main,
+            second_crop=clean_second,
+            third_crop=clean_third
         )
 
     def update_parcel(self, parcel_id, cooperative_id, data):
@@ -107,6 +124,26 @@ class ParcelService:
         data.pop("owner", None)
         data.pop("created_at", None)
         data.pop("area_ha", None)
+
+        # ---------------------------------------------------------
+        # Modification des cultures
+        # ---------------------------------------------------------
+
+        if "main_crop" in data:
+            raw_main = data.get("main_crop")
+            if not raw_main or not str(raw_main).strip():
+                raise ValueError(
+                    "La culture principale est obligatoire"
+                )
+            data["main_crop"] = str(raw_main).strip()
+
+        if "second_crop" in data:
+            raw_second = data.get("second_crop")
+            data["second_crop"] = str(raw_second).strip() if raw_second and str(raw_second).strip() else None
+
+        if "third_crop" in data:
+            raw_third = data.get("third_crop")
+            data["third_crop"] = str(raw_third).strip() if raw_third and str(raw_third).strip() else None
 
         # ---------------------------------------------------------
         # Modification de l'agriculteur
